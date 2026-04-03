@@ -1,0 +1,7 @@
+/vendor/
+.*
+!.env.example
+!.gitignore
+test.php
+dev
+coverage

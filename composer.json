@@ -1,0 +1,51 @@
+{
+    "name": "ocolin/tarana-tsp",
+    "description": "REST Client for Tarana Wireless TSP services.",
+    "keywords": [
+        "tarana",
+        "tsp",
+        "wireless",
+        "api",
+        "rest",
+        "client",
+        "wisp",
+        "isp",
+        "rf",
+        "prediction",
+        "path-loss",
+        "fixed-wireless"
+    ],
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "require": {
+        "guzzlehttp/guzzle": "^7.10",
+        "ocolin/global-type": "^2.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^13.0",
+        "phpstan/phpstan": "^2.1",
+        "ocolin/easyenv": "^3.0"
+    },
+    "license": "MIT",
+    "autoload": {
+        "psr-4": {
+            "Ocolin\\TaranaTSP\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Ocolin\\TaranaTSP\\Tests\\": "tests/"
+        }
+    },
+    "authors": [
+        {
+            "name": "Colin Miller",
+            "email": "ocolin@cruzio.com"
+        }
+    ],
+    "scripts": {
+        "test": "vendor/bin/phpunit --no-coverage --display-deprecations --display-notices",
+        "debug": "vendor/bin/phpunit --no-coverage --display-deprecations --display-notices --debug",
+        "test-coverage": "XDEBUG_MODE=coverage vendor/bin/phpunit --coverage-html coverage"
+    }
+}
