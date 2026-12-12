@@ -26,7 +26,7 @@ class TaranaTSP
      * @param ?string $token API Authentication token.
      * @param ?string $host API hostname.
      * @param array<string, mixed>|object $options Guzzle HTTP options.
-     * @param ?Client $http Guzzle client for mocking.
+     * @param ?ClientInterface $http Guzzle client for mocking.
      * @throws Exception
      */
     public function __construct(
@@ -103,12 +103,10 @@ class TaranaTSP
             options: $options,
         );
 
-        $body = $output->getBody()->getContents();
-
-        if( $format === 'json' ) {
-            $body = json_decode( json: $body, associative: true );
-            if (!is_array($body) and !is_string($body)) { $body = []; }
-        }
+        $body = self::parseBody(
+               raw: $output->getBody()->getContents(),
+            format: $format
+        );
 
         return new Response(
                    status: $output->getStatusCode(),
@@ -118,6 +116,7 @@ class TaranaTSP
                    format: $format
         );
     }
+
 
 
 /* FORM REQUEST
@@ -141,6 +140,7 @@ class TaranaTSP
     {
         $query = (array)$query;
         $body  = (array)$body;
+        $format = (string)( $query['response_format'] ?? 'csv' );
 
         $options = [
             'headers' => [ 'Content-Type' => 'application/x-www-form-urlencoded' ],
@@ -156,23 +156,17 @@ class TaranaTSP
             options: $options,
         );
 
-        $body = $output->getBody()->getContents();
-
-        if(
-            !empty( $query['response_format']) AND
-            $query['response_format'] === 'json'
-        ) {
-            $body = json_decode( json: $body, associative: true );
-            if (!is_array($body) and !is_string($body)) { $body = []; }
-        }
+        $body = self::parseBody(
+               raw: $output->getBody()->getContents(),
+            format: $format
+        );
 
         return new Response(
                    status: $output->getStatusCode(),
             statusMessage: $output->getReasonPhrase(),
                   headers: $output->getHeaders(),
                      body: $body,
-                   format: !empty( $query['response_format'] )
-                            ? (string)$query['response_format'] : 'csv'
+                   format: $format
         );
     }
 
@@ -188,6 +182,10 @@ class TaranaTSP
      * @param array<string, string>|object $body HTTP POST body.
      * @param array<string, mixed>|object $query HTTP query
      *   and path parameters.
+     * @param ?string $format Expected response format. When null, falls back to
+     *    the `response_format` query value, then 'csv'. Why explicit wins: only the
+     *    caller knows what the endpoint really returns (the submit endpoint has no
+     *    format parameter and always answers with JSON).
      * @return Response API client response object.
      * @throws GuzzleException
      * @throws Exception
@@ -198,10 +196,12 @@ class TaranaTSP
               array  $filePaths  = [],
         array|object $body       = [],
         array|object $query      = [],
+             ?string $format     = null,
     ) : Response
     {
         $query = (array)$query;
         $body  = (array)$body;
+        $format ??= (string)( $query['response_format'] ?? 'csv' );
         $multi = [];
         foreach( $body as $name => $value )
         {
@@ -231,23 +231,17 @@ class TaranaTSP
             options: $options,
         );
 
-        $body = $output->getBody()->getContents();
-
-        if(
-            !empty( $query['response_format'] ) AND
-            $query['response_format'] === 'json'
-        ) {
-            $body = json_decode( json: $body, associative: true );
-            if( !is_array( $body ) AND !is_string( $body )) { $body = []; }
-        }
+        $body = self::parseBody(
+               raw: $output->getBody()->getContents(),
+            format: $format
+        );
 
         return new Response(
                    status: $output->getStatusCode(),
             statusMessage: $output->getReasonPhrase(),
                   headers: $output->getHeaders(),
                      body: $body,
-                   format: !empty( $query['response_format'] )
-                            ? (string)$query['response_format'] : 'csv'
+                   format: $format
         );
     }
 
@@ -279,5 +273,30 @@ class TaranaTSP
         }
 
         return $path;
+    }
+
+
+/* PARSE RESPONSE BODY
+----------------------------------------------------------------------------- */
+
+    /**
+     * Turn a raw response body into the shape Response expects.
+     *
+     * Why: we only trust the body to be JSON when we asked for JSON AND it
+     * actually parses. Anything else (a proxy's HTML error page, a CSV,
+     * an empty body) stays as the raw string so no information is lost.
+     * A status code alone doesn't tell you what a gateway complained about.
+     *
+     * @param string $raw Body exactly as received.
+     * @param string $format Format we expected: json, csv or html.
+     * @return array<mixed>|string Decoded array, or the untouched raw string.
+     */
+    private static function parseBody( string $raw, string $format ): array|string
+    {
+        if( $format !== 'json' ) { return $raw; }
+
+        $decoded = json_decode( json: $raw, associative: true );
+
+        return is_array( $decoded ) ? $decoded : $raw;
     }
 }

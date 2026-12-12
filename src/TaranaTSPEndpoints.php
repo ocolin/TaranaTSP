@@ -88,21 +88,27 @@ trait TaranaTSPEndpoints
 ----------------------------------------------------------------------------- */
 
     /**
-     * @param array<string, mixed>|object $body HTTP POST body content.
-     * @param ?int $bnLimit The limit on the number of BN predictions for each RN.
-     * @param ?string $options The options for prediction results
-     *  (cdf_graphs, path_profiles, etc.)
-     * @return Response Client API response object.
+     * Run a synchronous multi-sector prediction.
+     *
+     * Why $format is last: existing callers using positional arguments keep
+     * working, and the default ('json') preserves the old behaviour exactly.
+     *
+     * @param array<string, mixed>|object $body MultiSector structure, see API docs.
+     * @param ?int $bnLimit Max BN predictions per RN.
+     * @param ?string $options Prediction options (cdf_graphs, path_profiles...).
+     * @param string $format 'json' (default) or 'html' for the rendered report.
+     * @return Response Body is an array for json, a raw HTML string for html.
      * @throws GuzzleException
      */
     public function predictMultiSector(
         array|object $body,
-                ?int $bnLimit = null,
-             ?string $options = null,
+        ?int $bnLimit    = null,
+        ?string $options = null,
+        string $format   = 'json',
     ) : Response
     {
-        $body = (array)$body;
-        $query = [];
+        $body  = (array)$body;
+        $query = [ 'format' => $format ];
         if( $bnLimit !== null ) { $query['bn_limit'] = $bnLimit; }
         if( $options !== null ) { $query['options']  = $options; }
 
@@ -110,7 +116,8 @@ trait TaranaTSPEndpoints
             endpoint: '/v0/predict/multi-sector',
               method: 'POST',
                query: $query,
-                body: $body
+                body: $body,
+              format: $format
         );
     }
 
@@ -176,33 +183,47 @@ trait TaranaTSPEndpoints
 ----------------------------------------------------------------------------- */
 
     /**
-     * @param string $requestId The unique identifier for the prediction request
-     * @param bool $csv Specify to return CSV.
-     * @param string $format Response format: json or csv.
-     * @param bool $download Set true for a download URL instead of a direct response
+     * Fetch the result of a submitted prediction job.
+     *
+     * Why the format key changes: the API names this parameter differently per
+     * endpoint. The CSV endpoint takes `response_format` (csv|json); the JSON
+     * endpoint takes `format` (json|html). We hide that so callers only ever
+     * think "which format do I want".
+     *
+     * Why the client hint is forced to json on download: download=true returns
+     * a small JSON object of URLs regardless of the requested format. The API
+     * says html can't be combined with download, so that case is passed through
+     * and parseBody() keeps whatever comes back as a raw string.
+     *
+     * @param string $requestId The unique identifier for the prediction request.
+     * @param bool $csv True if the job was submitted via the CSV endpoints.
+     * @param string $format csv|json when $csv is true; json|html when false.
+     * @param bool $download Set true for download URLs instead of data.
      * @return Response Client API response object.
      * @throws GuzzleException
      */
     public function getResult(
         string $requestId,
-          bool $csv      = false,
-        string $format   = 'json',
-          bool $download = false
+        bool $csv      = false,
+        string $format = 'json',
+        bool $download = false
     ) : Response
     {
         $endpoint = $csv
             ? '/v0/predict/multi-sector/csv/result/{request_id}'
             : '/v0/predict/multi-sector/result/{request_id}';
 
+        $formatKey = $csv ? 'response_format' : 'format';
+
         return $this->request(
             endpoint: $endpoint,
               method: 'GET',
                query: [
-                       'request_id' => $requestId,
-                         'download' => $download,
-                  'response_format' => $format,
-               ],
-            format: $download ? 'json' : $format
+                'request_id'  => $requestId,
+                'download'    => $download,
+                $formatKey    => $format,
+            ],
+              format: $download ? 'json' : $format
         );
     }
 
@@ -268,9 +289,9 @@ trait TaranaTSPEndpoints
      *  heights of the RNs.
      * @param ?string $bnCsvFilePath The CSV file with information on additional BNs to use.
      * @param ?int $bnLimit The limit on the number of BN predictions for each RN
-     * @param string $format The format of the response: 'csv' or 'json'
      * @param ?string $options The options for prediction results
      *   (cdf_graphs, path_profiles, etc.)
+     * @param ?string $operator
      * @param ?string $email The email address of the requestor
      * @return Response Client API response object.
      * @throws GuzzleException
@@ -280,13 +301,12 @@ trait TaranaTSPEndpoints
         ?string $heightCsvFilePath = null,
         ?string $bnCsvFilePath = null,
            ?int $bnLimit = null,
-         string $format = 'json',
         ?string $options = null,
         ?string $operator = null,
         ?string $email = null
     ) : Response
     {
-        $query = [ 'response_format' => $format ];
+        $query = [];
         if( $bnLimit !== null ) { $query['bn_limit'] = $bnLimit; }
         if( $options !== null ) { $query['options']  = $options; }
 
@@ -304,6 +324,7 @@ trait TaranaTSPEndpoints
             filePaths: $paths,
                  body: $body,
                 query: $query,
+               format: 'json',
         );
     }
 }
