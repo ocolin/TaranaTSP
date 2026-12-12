@@ -4,6 +4,9 @@
 
 This is a simple PHP REST client for Tarana's TSP API services.
 
+See Tarana's [API documentation](https://api.tsp.taranawireless.com/docs) for
+the full request and response structures.
+
 ---
 
 ## Table of Contents
@@ -23,7 +26,7 @@ This is a simple PHP REST client for Tarana's TSP API services.
     - [requestMultipart](#requestmultipart)
 - [Endpoint Functions](#endpoint-functions)
     - [checkApiKey](#checkapikey)
-    - [findBnsWithIssues](#findbsnwithissues)
+    - [findBnsWithIssues](#findbnswithissues)
     - [predictReport](#predictreport)
     - [predictMultiSector](#predictmultisector)
     - [submitMultiSector](#submitmultisector)
@@ -98,15 +101,18 @@ $tarana = new Ocolin\TaranaTSP\TaranaTSP(
 
 The client will return an object with the following properties:
 
-| Name          | Type          | Description           |
-|---------------|---------------|-----------------------|
-| status        | integer       | HTTP status code      |
-| statusMessage | string        | HTTP status message   |
-| headers       | array         | HTTP response headers |
-| body          | string\|array | API response content  |
-| format        | string        | json or csv format    |
+| Name          | Type          | Description               |
+|---------------|---------------|---------------------------|
+| status        | integer       | HTTP status code          |
+| statusMessage | string        | HTTP status message       |
+| headers       | array         | HTTP response headers     |
+| body          | string\|array | API response content      |
+| format        | string        | json, csv or html format  |
 
-**NOTE:** When returning JSON, it will be in the form of an associative array. 
+**NOTE:** When JSON is expected and the server returns valid JSON, `body` is an
+associative array. For any other content (CSV, an HTML report, or an unexpected
+non-JSON reply such as a proxy's error page) `body` is the raw string. Check
+`is_array( $response->body )` before indexing into it.
 
 ---
 
@@ -134,11 +140,11 @@ $output = $tarana->request(
 
 ### requestForm
 
-THis method is for API calls that require form data instead of JSON.
+This method is for API calls that require form data instead of JSON.
 
 ```php
 $output = $tarana->requestForm(
-    endpoint: '/v0/find/bns/issue',
+    endpoint: '/v0/find/bns/issues',
       method: 'POST',
        query: [ 'response_format' => 'csv' ],
         body: [ 'operator' => 'abcdefg' ]
@@ -147,17 +153,27 @@ $output = $tarana->requestForm(
 
 ### requestMultipart
 
-Some Tarana API calls require multi-part form submissions instead of JSON.
+Some Tarana API calls require multi-part form submissions instead of JSON. The
+keys of `filePaths` are the field names the API expects, and the values are
+paths to the files on disk.
 
 ```php
 $output = $tarana->requestMultipart(
      endpoint: '/v0/predict/multi-sector/csv',
        method: 'POST',
-    filePaths: [ 'height_csv_file.csv' => 'bn_csv_file.csv' ],
+    filePaths: [
+        'rn_csv_file' => 'rns.csv',
+        'bn_csv_file' => 'bns.csv',
+    ],
          body: [ 'operator' => 'abcdefg' ],
         query: [ 'bn_limit' => 5 ]
 );
 ```
+
+An optional `format` argument (`json`, `csv` or `html`) tells the client how to
+read the response. If omitted, it uses the `response_format` query value, then
+`csv`.
+
 ---
 
 ## Endpoint Functions
@@ -214,15 +230,24 @@ object containing the predicted path loss, speed, and other relevant information
 
 | Name    | Type          | Required | Default | Description                        |
 |---------|---------------|----------|---------|------------------------------------|
-| body    | array\|object | Yes      |         | See API docs for object structures |
+| body    | array\|object | Yes      |         | See the [API docs](https://api.tsp.taranawireless.com/docs) for object structures |
 | bnLimit | integer       | No       | null    |The limit on the number of BN predictions for each RN|
 | options | string        | No       | null    |Options for prediction results (cdf_graphs, path_profiles, etc.)|
+| format  | string        | No       | json    |`json`, or `html` for a rendered report|
 
 ```php
 $output = $tarana->predictMultiSector(
     body: {...},
     bnLimit: 10
 );
+```
+
+To get the rendered HTML report, pass `format: 'html'`. The report is returned
+as a raw string in `$output->body`.
+
+```php
+$output = $tarana->predictMultiSector( body: {...}, format: 'html' );
+file_put_contents( 'report.html', $output->body );
 ```
 
 ### submitMultiSector
@@ -232,7 +257,7 @@ It returns immediately with the request ID that can be used to query the status 
 
 | Name    | Type          | Required | Default | Description                        |
 |---------|---------------|----------|---------|------------------------------------|
-| body    | array\|object | Yes      |         | See API docs for object structures |
+| body    | array\|object | Yes      |         | See the [API docs](https://api.tsp.taranawireless.com/docs) for object structures |
 | bnLimit | integer       | No       | null    |The limit on the number of BN predictions for each RN|
 | options | string        | No       | null    |Options for prediction results (cdf_graphs, path_profiles, etc.)|
 
@@ -265,12 +290,18 @@ the predicted path loss, speed, and other relevant information for each sector.
 | Name      | Type    | Required | Default | Description                                      |
 |-----------|---------|----------|---------|--------------------------------------------------|
 | requestId | string  | Yes      |         | The unique identifier for the prediction request |
-| csv       | boolean | No       | false   | Get CSV result                                   |
-| format    | string  | No       | json    | body is json or csv                              |
+| csv       | boolean | No       | false   | Get CSV job result                               |
+| format    | string  | No       | json    | With `csv: false`: `json` or `html`. With `csv: true`: `csv` or `json`. `html` cannot be combined with `download`. |
 | download  | boolean | No       | false   | return download URL instead of returning data    |
 
 ```php
 $output = $tarana->getResult( requestId: 'abcdefg' );
+```
+
+For the rendered HTML report of a finished job:
+
+```php
+$output = $tarana->getResult( requestId: 'abcdefg', format: 'html' );
 ```
 
 ### predictMultiSectorCsv
@@ -286,7 +317,7 @@ object containing the predicted path loss, speed, and other relevant information
 | heightCsvFilePath | string  | No       | null    | The CSV file with information on the heights of the RNs             |
 | bnCsvFilePath     | string  | No       | null    | The CSV file with information on additional BNs to use              |
 | bnLimit           | integer | No       | null    | The limit on the number of BN predictions for each RN               |
-| format            | string  | No       | json    | Specify the response format: 'csv' (default) or 'json'              |
+| format            | string  | No       | csv     | Specify the response format: 'csv' (default) or 'json'              |
 | options           | string  | No       |null| The options for prediction results (cdf_graphs, path_profiles, etc.) |
 | operator          | string  | No       |null| Optional operator name                                              |
 | email             | string  | No       |null|Optional email address of the requestor|
@@ -306,7 +337,6 @@ It returns immediately with the request ID that can be used to query the status 
 | heightCsvFilePath | string  | No       | null    | The CSV file with information on the heights of the RNs             |
 | bnCsvFilePath     | string  | No       | null    | The CSV file with information on additional BNs to use              |
 | bnLimit           | integer | No       | null    | The limit on the number of BN predictions for each RN               |
-| format            | string  | No       | json    | Specify the response format: 'csv' (default) or 'json'              |
 | options           | string  | No       |null| The options for prediction results (cdf_graphs, path_profiles, etc.) |
 | operator          | string  | No       |null| Optional operator name                                              |
 | email             | string  | No       |null|Optional email address of the requestor|
@@ -314,6 +344,8 @@ It returns immediately with the request ID that can be used to query the status 
 ```php
 $output = $tarana->submitMultiSectorCsv( rnCsvFilePath: 'file.csv' );
 ```
+
+---
 
 ## Async Workflow
 
@@ -325,6 +357,7 @@ for a synchronous response.
 2. Store the `request_id` from the response body
 3. Poll `getStatus()` until `prediction_state` is `completed`
 4. Fetch results with `getResult()`
+
 ```php
 // 1. Submit
 $job = $tarana->submitMultiSector( body: $data );

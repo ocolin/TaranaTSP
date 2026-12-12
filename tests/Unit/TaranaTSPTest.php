@@ -6,6 +6,7 @@ namespace Ocolin\TaranaTSP\Tests\Unit;
 
 use Exception;
 use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\GuzzleException;
 use Ocolin\TaranaTSP\Response;
 use Ocolin\TaranaTSP\TaranaTSP;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -13,6 +14,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 #[AllowMockObjectsWithoutExpectations]
 class TaranaTSPTest extends TestCase
@@ -435,8 +437,16 @@ class TaranaTSPTest extends TestCase
     }
 
 
-    public function testGetResultSendsResponseFormatInQuery() : void
+    /**
+     * Why this exists: the non-CSV result endpoint names its format parameter
+     * `format` (json|html), while the CSV endpoint uses `response_format`.
+     * Sending the wrong key is silently ignored by the API, so nothing would
+     * fail loudly. This test is the only thing that notices.
+     */
+    public function testGetResultNonCsvSendsFormatKey() : void
     {
+        $html = '<html><body>report</body></html>';
+
         $this->http
             ->expects( $this->once() )
             ->method( 'request' )
@@ -444,12 +454,52 @@ class TaranaTSPTest extends TestCase
                 'GET',
                 '/v0/predict/multi-sector/result/abc123',
                 $this->callback( function( $options ) {
-                    return $options['query']['response_format'] === 'csv';
+                    return array_key_exists( 'format', $options['query'] )
+                        && $options['query']['format'] === 'html'
+                        && !array_key_exists( 'response_format', $options['query'] );
+                })
+            )
+            ->willReturn( $this->mockResponse( body: $html ));
+
+        $response = $this->client->getResult(
+            requestId: 'abc123',
+            format: 'html'
+        );
+
+        // Raw HTML must survive untouched, not be decoded or replaced with [].
+        $this->assertSame( $html, $response->body );
+        $this->assertSame( 'html', $response->format );
+    }
+
+
+    /**
+     * Mirror image of the test above: the CSV endpoint must keep using
+     * `response_format` and must NOT receive the `format` key.
+     */
+    public function testGetResultCsvSendsResponseFormatKey() : void
+    {
+        $this->http
+            ->expects( $this->once() )
+            ->method( 'request' )
+            ->with(
+                'GET',
+                '/v0/predict/multi-sector/csv/result/abc123',
+                $this->callback( function( $options ) {
+                    return array_key_exists( 'response_format', $options['query'] )
+                        && $options['query']['response_format'] === 'csv'
+                        && !array_key_exists( 'format', $options['query'] );
                 })
             )
             ->willReturn( $this->mockResponse( body: 'operator,email' ));
 
-        $this->client->getResult( requestId: 'abc123', format: 'csv' );
+        $response = $this->client->getResult(
+            requestId: 'abc123',
+            csv: true,
+            format: 'csv'
+        );
+
+        $this->assertSame( 'operator,email', $response->body );
+        $this->assertSame( 'csv', $response->format );
     }
 
 
@@ -584,8 +634,8 @@ class TaranaTSPTest extends TestCase
     }
 
 
-    /* RESPONSE DTO
-    ----------------------------------------------------------------------------- */
+/* RESPONSE DTO
+----------------------------------------------------------------------------- */
 
     public function testResponseDtoIsReturnedFromRequest() : void
     {
@@ -605,15 +655,123 @@ class TaranaTSPTest extends TestCase
         $this->assertIsArray( $response->body );
     }
 
-
-    public function testInvalidJsonBodyDefaultsToEmptyArray() : void
+    public function testFormRequestKeepsHtmlWhenJsonExpected() : void
     {
         $this->http
             ->method( 'request' )
-            ->willReturn( $this->mockResponse( body: 'not-valid-json' ));
+            ->willReturn( $this->mockResponse( body: '<html>502</html>' ));
+
+        $response = $this->client->findBnsWithIssues( format: 'json' );
+
+        $this->assertSame( '<html>502</html>', $response->body );
+        $this->assertSame( 'json', $response->format );
+    }
+
+
+    /**
+     * Why: the submit endpoint takes no format parameter and always returns a
+     * JSON job object. The client must decode it without being told via a
+     * query key, and must not send a response_format the API doesn't define.
+     */
+    public function testSubmitMultiSectorCsvDecodesJobWithoutFormatKey() : void
+    {
+        $this->http
+            ->expects( $this->once() )
+            ->method( 'request' )
+            ->with(
+                'POST',
+                '/v0/predict/multi-sector/csv/submit',
+                $this->callback( fn( $options ) =>
+                !isset( $options['query']['response_format'] )
+                )
+            )
+            ->willReturn( $this->mockResponse(
+                body: '{"operator":"test","request_id":"abc123","message":"ok"}'
+            ));
+
+        $response = $this->client->submitMultiSectorCsv(
+            rnCsvFilePath: $this->tmpFile
+        );
+
+        $this->assertSame( 'abc123', $response->body['request_id'] );
+        $this->assertSame( 'json', $response->format );
+    }
+
+
+    public function testRequestMultipartExplicitFormatDecodesJson() : void
+    {
+        $this->http
+            ->method( 'request' )
+            ->willReturn( $this->mockResponse( body: '{"ok":true}' ));
+
+        $response = $this->client->requestMultipart(
+            endpoint: '/v0/predict/multi-sector/csv/submit',
+            method: 'POST',
+            filePaths: [ 'rn_csv_file' => $this->tmpFile ],
+            format: 'json',
+        );
+
+        $this->assertSame( [ 'ok' => true ], $response->body );
+    }
+
+
+    /**
+     * Why: explicit format must beat the query-key guess, otherwise the
+     * parameter would be decorative.
+     */
+    public function testRequestMultipartExplicitFormatBeatsQueryKey() : void
+    {
+        $this->http
+            ->method( 'request' )
+            ->willReturn( $this->mockResponse( body: '{"ok":true}' ));
+
+        $response = $this->client->requestMultipart(
+            endpoint: '/v0/predict/multi-sector/csv',
+            method: 'POST',
+            filePaths: [ 'rn_csv_file' => $this->tmpFile ],
+            query: [ 'response_format' => 'csv' ],
+            format: 'json',
+        );
+
+        $this->assertSame( 'json', $response->format );
+        $this->assertSame( [ 'ok' => true ], $response->body );
+    }
+
+
+    /**
+     * Why a provider: every case is "raw body in, expected body out" through
+     * the same code path. Adding a new edge case later is one new array entry
+     * instead of a new method.
+     *
+     * @param string $raw Body the mocked server returns.
+     * @param array<mixed>|string $expected What Response::body should hold.
+     * @throws GuzzleException
+     */
+    #[DataProvider( 'bodyProvider' )]
+    public function testJsonBodyParsing( string $raw, array|string $expected ) : void
+    {
+        $this->http
+            ->method( 'request' )
+            ->willReturn( $this->mockResponse( body: $raw ));
 
         $response = $this->client->checkApiKey();
 
-        $this->assertSame( [], $response->body );
+        $this->assertSame( $expected, $response->body );
+    }
+
+    /**
+     * @return array<string, array{string, array<mixed>|string}>
+     */
+    public static function bodyProvider() : array
+    {
+        return [
+            'json object'      => [ '{"message":"ok"}', [ 'message' => 'ok' ] ],
+            'json list'        => [ '[1,2,3]',          [ 1, 2, 3 ] ],
+            'html error page'  => [ '<html>502 Bad Gateway</html>',
+                '<html>502 Bad Gateway</html>' ],
+            'plain text'       => [ 'not-valid-json',   'not-valid-json' ],
+            'empty body'       => [ '',                 '' ],
+            'bare scalar'      => [ '123',              '123' ],
+        ];
     }
 }
